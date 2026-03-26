@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../config/constants.dart';
 import '../../../../shared/models/job.dart';
+import '../../../../shared/models/user.dart';
+import '../../../../shared/providers/auth_provider.dart';
+import '../providers/job_edit_provider.dart';
 
-class JobDetailPage extends StatefulWidget {
+class JobDetailPage extends ConsumerStatefulWidget {
   final String jobId;
 
   const JobDetailPage({
@@ -13,10 +17,10 @@ class JobDetailPage extends StatefulWidget {
   });
 
   @override
-  State<JobDetailPage> createState() => _JobDetailPageState();
+  ConsumerState<JobDetailPage> createState() => _JobDetailPageState();
 }
 
-class _JobDetailPageState extends State<JobDetailPage> {
+class _JobDetailPageState extends ConsumerState<JobDetailPage> {
   bool _isLoading = true;
 
   @override
@@ -27,7 +31,6 @@ class _JobDetailPageState extends State<JobDetailPage> {
 
   Future<void> _loadJob() async {
     await Future.delayed(const Duration(milliseconds: 300));
-    // Laden aus Dummy-Daten
     setState(() {
       _isLoading = false;
     });
@@ -42,7 +45,6 @@ class _JobDetailPageState extends State<JobDetailPage> {
       );
     }
 
-    // Finde den Job aus Dummy-Daten (später vom Provider)
     final jobs = [
       Job(
         id: 'job-001',
@@ -82,16 +84,28 @@ class _JobDetailPageState extends State<JobDetailPage> {
           ChecklistItem(id: '2', label: 'Feuerlöscher kontrollieren'),
           ChecklistItem(id: '3', label: 'Notausgänge überprüfen'),
         ],
+        notes: [
+          JobNote(
+            id: 'note-001',
+            author: 'worker-001',
+            authorName: 'John Müller',
+            text: 'Erste 2 Items erledigt, brauche Ersatzteil für 3. Item',
+            createdAt: DateTime.now().subtract(const Duration(hours: 2)),
+            updatedAt: DateTime.now().subtract(const Duration(hours: 2)),
+          ),
+        ],
         createdBy: 'admin-001',
         createdAt: DateTime.now().subtract(const Duration(days: 3)),
         updatedAt: DateTime.now(),
       ),
     ];
 
-    final job = jobs.firstWhere(
-      (j) => j.id == widget.jobId,
-      orElse: () => jobs[0],
-    );
+    final job = jobs.firstWhere((j) => j.id == widget.jobId, orElse: () => jobs[0]);
+    final editState = ref.watch(jobEditProvider(job));
+    final user = ref.watch(currentUserProvider);
+    final isWorker = user?.role == UserRole.worker;
+    final isAssigned = job.assignedTo == user?.uid;
+    final canEdit = isWorker && isAssigned;
 
     return Scaffold(
       appBar: AppBar(
@@ -106,7 +120,6 @@ class _JobDetailPageState extends State<JobDetailPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Title & Priority
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -124,10 +137,7 @@ class _JobDetailPageState extends State<JobDetailPage> {
                       Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
                               color: Color(job.priority.color),
                               borderRadius: BorderRadius.circular(4),
@@ -143,10 +153,7 @@ class _JobDetailPageState extends State<JobDetailPage> {
                           ),
                           const SizedBox(width: 8),
                           Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
                               color: _statusColor(job.status),
                               borderRadius: BorderRadius.circular(4),
@@ -169,7 +176,6 @@ class _JobDetailPageState extends State<JobDetailPage> {
             ),
             const SizedBox(height: 24),
 
-            // Details Card
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -182,63 +188,125 @@ class _JobDetailPageState extends State<JobDetailPage> {
                     const Divider(),
                     _DetailRow(label: 'Zugewiesen an', value: job.assignedToName),
                     const Divider(),
-                    _DetailRow(
-                      label: 'Fällig am',
-                      value: job.dueDate.toString().split(' ')[0],
-                    ),
+                    _DetailRow(label: 'Fällig am', value: job.dueDate.toString().split(' ')[0]),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 24),
 
-            // Description
             Text(
               'Beschreibung',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             Text(job.description),
             const SizedBox(height: 24),
 
-            // Checklist
             Text(
               'Checkliste',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            ...job.checklist.map((item) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  Checkbox(value: item.completed, onChanged: null),
-                  Expanded(child: Text(item.label)),
-                ],
-              ),
-            )),
+            ...editState.checklist.map((item) {
+                  final canToggle = canEdit && job.status != JobStatus.completed;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: item.completed,
+                      onChanged: canToggle
+                          ? (_) => ref.read(jobEditProvider(job).notifier).toggleChecklistItem(item.id)
+                          : null,
+                    ),
+                    Expanded(
+                      child: Text(
+                        item.label,
+                        style: TextStyle(
+                          decoration: item.completed ? TextDecoration.lineThrough : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
             const SizedBox(height: 24),
 
-            // Action Buttons
-            if (job.status != JobStatus.completed)
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Status aktualisiert'),
-                          ),
-                        );
-                      },
-                      child: const Text('Status aktualisieren'),
-                    ),
+            Text(
+              'Notizen (${editState.notes.length})',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            if (editState.notes.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text(
+                    'Keine Notizen',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
                   ),
-                ],
+                ),
+              )
+            else
+              ...editState.notes.map((note) => Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            note.authorName,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            _formatDateTime(note.createdAt),
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey[600]),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(note.text),
+                    ],
+                  ),
+                ),
+              )),
+            if (canEdit)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _NoteInputField(
+                  onSubmit: (text) {
+                    ref.read(jobEditProvider(job).notifier).addNote(
+                      user?.uid ?? 'unknown',
+                      user?.displayName ?? 'Unknown',
+                      text,
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: 24),
+
+            if (canEdit && job.status != JobStatus.completed)
+              _StatusUpdateSection(
+                job: job,
+                editState: editState,
+                user: user!,
+                onStatusChange: (newStatus) {
+                  ref.read(jobEditProvider(job).notifier).updateStatus(newStatus);
+                },
+                onSave: () async {
+                  await ref.read(jobEditProvider(job).notifier).saveChanges(user.uid, user.role);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Änderungen gespeichert')),
+                    );
+                  }
+                },
               ),
           ],
         ),
@@ -260,16 +328,17 @@ class _JobDetailPageState extends State<JobDetailPage> {
         return Colors.red;
     }
   }
+
+  String _formatDateTime(DateTime dt) {
+    return '${dt.day}.${dt.month}.${dt.year} ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}';
+  }
 }
 
 class _DetailRow extends StatelessWidget {
   final String label;
   final String value;
 
-  const _DetailRow({
-    required this.label,
-    required this.value,
-  });
+  const _DetailRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -278,20 +347,153 @@ class _DetailRow extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Colors.grey[600],
-            ),
-          ),
-          Text(
-            value,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey[600])),
+          Text(value, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
         ],
       ),
+    );
+  }
+}
+
+class _NoteInputField extends StatefulWidget {
+  final Function(String) onSubmit;
+
+  const _NoteInputField({required this.onSubmit});
+
+  @override
+  State<_NoteInputField> createState() => _NoteInputFieldState();
+}
+
+class _NoteInputFieldState extends State<_NoteInputField> {
+  late TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            decoration: InputDecoration(
+              hintText: 'Notiz hinzufügen...',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            ),
+            maxLines: 3,
+            minLines: 1,
+          ),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: () {
+            if (_controller.text.isNotEmpty) {
+              widget.onSubmit(_controller.text);
+              _controller.clear();
+            }
+          },
+          child: const Icon(Icons.send),
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusUpdateSection extends StatefulWidget {
+  final Job job;
+  final JobEditState editState;
+  final User user;
+  final Function(JobStatus) onStatusChange;
+  final VoidCallback onSave;
+
+  const _StatusUpdateSection({
+    required this.job,
+    required this.editState,
+    required this.user,
+    required this.onStatusChange,
+    required this.onSave,
+  });
+
+  @override
+  State<_StatusUpdateSection> createState() => _StatusUpdateSectionState();
+}
+
+class _StatusUpdateSectionState extends State<_StatusUpdateSection> {
+  late JobStatus? _selectedStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedStatus = null;
+  }
+
+  List<JobStatus> _getValidTransitions(JobStatus current) {
+    switch (current) {
+      case JobStatus.open:
+        return [JobStatus.inProgress];
+      case JobStatus.inProgress:
+        return [JobStatus.pendingApproval, JobStatus.open];
+      case JobStatus.pendingApproval:
+        return [JobStatus.inProgress];
+      case JobStatus.completed:
+      case JobStatus.cancelled:
+        return [];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final validTransitions = _getValidTransitions(widget.job.status);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Status ändern',
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 12),
+        if (validTransitions.isEmpty)
+          Text(
+            'Keine gültigen Status-Übergänge möglich',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey[600]),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            children: validTransitions.map((status) => ChoiceChip(
+              label: Text(status.label),
+              selected: _selectedStatus == status,
+              onSelected: (selected) {
+                setState(() {
+                  _selectedStatus = selected ? status : null;
+                });
+                if (selected) {
+                  widget.onStatusChange(status);
+                }
+              },
+            )).toList(),
+          ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: _selectedStatus != null ? widget.onSave : null,
+          child: const SizedBox(
+            width: double.infinity,
+            child: Center(child: Text('Speichern')),
+          ),
+        ),
+      ],
     );
   }
 }
