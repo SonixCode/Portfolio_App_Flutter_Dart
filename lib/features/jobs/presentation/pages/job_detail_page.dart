@@ -7,6 +7,7 @@ import '../../../../shared/models/job.dart';
 import '../../../../shared/models/user.dart';
 import '../../../../shared/providers/auth_provider.dart';
 import '../providers/job_edit_provider.dart';
+import '../providers/attachment_upload_provider.dart';
 
 class JobDetailPage extends ConsumerStatefulWidget {
   final String jobId;
@@ -291,6 +292,18 @@ class _JobDetailPageState extends ConsumerState<JobDetailPage> {
               ),
             const SizedBox(height: 24),
 
+            // Attachments
+            Text(
+              'Anhänge (${job.attachments.length})',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            _AttachmentGrid(jobId: job.id, attachments: job.attachments),
+            if (canEdit) const SizedBox(height: 12),
+            if (canEdit)
+              _AttachmentUploadButton(jobId: job.id, canEdit: canEdit),
+            const SizedBox(height: 24),
+
             if (canEdit && job.status != JobStatus.completed)
               _StatusUpdateSection(
                 job: job,
@@ -470,20 +483,25 @@ class _StatusUpdateSectionState extends State<_StatusUpdateSection> {
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey[600]),
           )
         else
-          Wrap(
-            spacing: 8,
-            children: validTransitions.map((status) => ChoiceChip(
-              label: Text(status.label),
-              selected: _selectedStatus == status,
-              onSelected: (selected) {
-                setState(() {
-                  _selectedStatus = selected ? status : null;
-                });
-                if (selected) {
-                  widget.onStatusChange(status);
-                }
-              },
-            )).toList(),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: validTransitions.map((status) => Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(status.label),
+                  selected: _selectedStatus == status,
+                  onSelected: (selected) {
+                    setState(() {
+                      _selectedStatus = selected ? status : null;
+                    });
+                    if (selected) {
+                      widget.onStatusChange(status);
+                    }
+                  },
+                ),
+              )).toList(),
+            ),
           ),
         const SizedBox(height: 16),
         FilledButton(
@@ -493,6 +511,139 @@ class _StatusUpdateSectionState extends State<_StatusUpdateSection> {
             child: Center(child: Text('Speichern')),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _AttachmentGrid extends StatelessWidget {
+  final String jobId;
+  final List<JobAttachment> attachments;
+
+  const _AttachmentGrid({
+    required this.jobId,
+    required this.attachments,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (attachments.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: Text(
+            'Keine Anhänge',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
+          ),
+        ),
+      );
+    }
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: attachments.length,
+      itemBuilder: (context, index) {
+        final attachment = attachments[index];
+        return Card(
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.grey[200],
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(
+                  child: Icon(
+                    Icons.image,
+                    size: 32,
+                    color: Colors.grey[400],
+                  ),
+                ),
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.blue,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Text(
+                      '${(attachment.size / 1024 / 1024).toStringAsFixed(1)}MB',
+                      style: const TextStyle(
+                        fontSize: 8,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AttachmentUploadButton extends ConsumerWidget {
+  final String jobId;
+  final bool canEdit;
+
+  const _AttachmentUploadButton({
+    required this.jobId,
+    required this.canEdit,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final uploadState = ref.watch(attachmentUploadProvider(jobId));
+    final isUploading = uploadState.isUploading;
+    final progress = uploadState.uploadProgress;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (uploadState.error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.red[100],
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                uploadState.error!,
+                style: TextStyle(color: Colors.red[900], fontSize: 12),
+              ),
+            ),
+          ),
+        FilledButton.icon(
+          onPressed: !canEdit || isUploading
+              ? null
+              : () => ref.read(attachmentUploadProvider(jobId).notifier).pickAndUploadImage(),
+          icon: isUploading ? const SizedBox.shrink() : const Icon(Icons.camera_alt),
+          label: Text(isUploading ? 'Wird hochgeladen...' : 'Foto hinzufügen'),
+        ),
+        if (isUploading && progress != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+              ),
+            ),
+          ),
       ],
     );
   }
